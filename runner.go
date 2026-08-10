@@ -23,26 +23,30 @@ func RunCommand(command string, args []string, envVars []string) error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
+	// Signals arriving before Start queue up in the channel and are forwarded
+	// once the child is running.
+	sigc := make(chan os.Signal, 32)
+	signal.Notify(sigc)
+
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 
 	log.Infof("PID %v running %s %s", cmd.Process.Pid, cmd.Path, strings.Join(args, " "))
 
-	sigc := make(chan os.Signal, 1)
-	signal.Notify(sigc,
-		syscall.SIGHUP,
-		syscall.SIGINT,
-		syscall.SIGTERM,
-		syscall.SIGQUIT)
 	go func() {
-		sigv := <-sigc
-		killErr := syscall.Kill(-os.Getpid(), sigv.(syscall.Signal))
-		log.WithFields(log.Fields{
-			"err":    killErr,
-			"pid":    -cmd.Process.Pid,
-			"signal": sigv,
-		}).Info("Caught signal, sent to child")
+		for sigv := range sigc {
+			// SIGCHLD is for the wrapper itself; SIGURG is used by the Go runtime.
+			if sigv == syscall.SIGCHLD || sigv == syscall.SIGURG {
+				continue
+			}
+			sigErr := cmd.Process.Signal(sigv)
+			log.WithFields(log.Fields{
+				"err":    sigErr,
+				"pid":    cmd.Process.Pid,
+				"signal": sigv,
+			}).Debug("Forwarded signal to child")
+		}
 	}()
 
 	return cmd.Wait()
