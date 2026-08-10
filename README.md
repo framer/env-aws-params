@@ -109,9 +109,3 @@ This project uses [Go modules](https://go.dev/blog/using-go-modules) and require
 go mod download
 go build
 ```
-
-Or build the Docker image locally:
-
-```bash
-docker build -t env-aws-params .
-```
